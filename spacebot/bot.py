@@ -8,7 +8,7 @@ import signal
 import argparse
 from urllib.parse import urlparse, unquote
 
-from circuits import handler, Component, BaseComponent, Debugger, Event, sleep
+from circuits import handler, Component, BaseComponent, Debugger, Event, Timer, sleep
 
 # from circuits.io import stdin
 
@@ -33,8 +33,10 @@ class SpaceBotClient(Component):
         self.nick = nick
         self.ircchannels = ircchannels
 
-        TCPClient(secure=secure, channel=self.channel).register(self)
+        self.secure = secure
+        self.tcp = TCPClient(secure=secure, channel=self.channel).register(self)
         self.irc = IRC(channel=self.channel).register(self)
+        self.reconnect_timer = None
 
         self.last_called = 0
         self.max_rate = 1
@@ -56,7 +58,28 @@ class SpaceBotClient(Component):
 
     def disconnected(self):
         print('Disconnected from %s:%d' % (self.host, self.port))
-        self.unregister()
+        self._schedule_reconnect()
+
+    def unreachable(self, host, port, error=None):
+        print('Unable to connect to %s:%d' % (host, port))
+        self._schedule_reconnect()
+
+    def error(self, source, message=None):
+        # IRC ERROR messages are emitted after the server closes the link.
+        if isinstance(message, str):
+            print('IRC error from %s: %s' % (self.host, message))
+            self._schedule_reconnect()
+
+    def _schedule_reconnect(self):
+        if self.reconnect_timer is None:
+            print('Reconnecting to %s:%d in 10 seconds' % (self.host, self.port))
+            self.reconnect_timer = Timer(10, Event.create('reconnect')).register(self)
+
+    @handler('reconnect')
+    def reconnect(self):
+        self.reconnect_timer = None
+        self.tcp.unregister()
+        self.tcp = TCPClient(secure=self.secure, channel=self.channel).register(self)
 
     def numeric(self, source, numeric, *args):
         if numeric == RPL_WELCOME:
