@@ -37,6 +37,7 @@ class SpaceBotClient(Component):
         self.tcp = TCPClient(secure=secure, channel=self.channel).register(self)
         self.irc = IRC(channel=self.channel).register(self)
         self.reconnect_timer = None
+        self.connection_attempt = 0
 
         self.last_called = 0
         self.max_rate = 1
@@ -47,6 +48,9 @@ class SpaceBotClient(Component):
 
     def connected(self, host, port):
         print('Connected to %s:%d' % (host, port))
+        self.connection_attempt += 1
+        attempt = self.connection_attempt
+        Timer(30, Event.create('registration_timeout', attempt)).register(self)
 
         nick = self.nick
         hostname = 'wc3.wechall.net:61221'
@@ -75,6 +79,11 @@ class SpaceBotClient(Component):
             print('Reconnecting to %s:%d in 10 seconds' % (self.host, self.port))
             self.reconnect_timer = Timer(10, Event.create('reconnect')).register(self)
 
+    def registration_timeout(self, attempt):
+        if attempt == self.connection_attempt and self.reconnect_timer is None:
+            print('IRC registration timed out for %s:%d' % (self.host, self.port))
+            self._schedule_reconnect()
+
     @handler('reconnect')
     def reconnect(self):
         self.reconnect_timer = None
@@ -83,6 +92,7 @@ class SpaceBotClient(Component):
 
     def numeric(self, source, numeric, *args):
         if numeric == RPL_WELCOME:
+            self.connection_attempt += 1
             for channel, key in zip_longest(*self.ircchannels):
                 self.fire(JOIN(channel, key))
         elif numeric == ERR_USERONCHANNEL:
